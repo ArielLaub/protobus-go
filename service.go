@@ -55,6 +55,7 @@ type serviceOptions struct {
 	earlyAck           bool
 	processingTimeout  time.Duration
 	maxPriority        *uint8
+	queueType          *QueueType
 	eventRetry         EventRetryPolicy
 	eventConcurrency   int
 	unaryInterceptors  []UnaryServerInterceptor
@@ -118,6 +119,9 @@ type Service struct {
 	contract protoreflect.ServiceDescriptor
 	name     string // runtime name: the queue, and the REQUEST.<name>.* binding
 	opts     serviceOptions
+	// queueType is resolved once, so the request and event queues can never
+	// disagree: WithQueueType, else Config.QueueType, else "" (none sent).
+	queueType QueueType
 
 	unary    map[string]MethodDesc
 	streams  map[string]StreamDesc
@@ -144,6 +148,15 @@ func (b *Bus) Register(desc *ServiceDesc, impl any, opts ...ServiceOption) (*Ser
 	if err := o.validate(); err != nil {
 		return nil, err
 	}
+	queueType, err := resolveQueueType(o.queueType, b.cfg.QueueType)
+	if err != nil {
+		return nil, err
+	}
+	if queueType == QueueTypeQuorum && o.maxPriority != nil {
+		return nil, fmt.Errorf("%w: quorum cannot be combined with WithMaxPriority(%d): a quorum queue does not "+
+			"accept x-max-priority. Quorum queues have two built-in priority levels (message priority >= 5 is "+
+			"high). Drop WithMaxPriority, or use QueueTypeClassic", ErrInvalidQueueType, *o.maxPriority)
+	}
 	if impl == nil {
 		return nil, errors.New("protobus: Register: nil implementation")
 	}
@@ -169,7 +182,7 @@ func (b *Bus) Register(desc *ServiceDesc, impl any, opts ...ServiceOption) (*Ser
 	}
 
 	s := &Service{
-		bus: b, desc: desc, impl: impl, contract: sd, name: desc.ServiceName, opts: o,
+		bus: b, desc: desc, impl: impl, contract: sd, name: desc.ServiceName, opts: o, queueType: queueType,
 		unary: map[string]MethodDesc{}, streams: map[string]StreamDesc{},
 		unaryIC: chainUnary(o.unaryInterceptors), streamIC: chainStream(o.streamInterceptors),
 	}
@@ -254,7 +267,7 @@ func (s *Service) requestSpec() consumerSpec {
 	}
 	spec := consumerSpec{
 		queue:        s.name,
-		queueArgs:    args,
+		queueArgs:    withQueueType(args, s.queueType),
 		exchange:     cfg.BusExchange,
 		bindings:     func() []string { return []string{"REQUEST." + s.name + ".*"} },
 		lateAck:      !s.opts.earlyAck,
@@ -277,7 +290,7 @@ func (s *Service) requestSpec() consumerSpec {
 		}
 		spec.retry = rs
 		spec.declare = func(ch transport.Channel, _ string) error {
-			return declareRetryTopology(ch, rs, r.Delay, cfg.BusExchange)
+			return declareRetryTopology(ch, rs, r.Delay, cfg.BusExchange, s.queueType)
 		}
 	}
 	return spec
@@ -285,20 +298,22 @@ func (s *Service) requestSpec() consumerSpec {
 
 // declareRetryTopology declares the dead-letter queue, the retry queue (whose
 // TTL dead-letters back to deadLetterTo under the message's own routing key)
-// and the retry exchange that preserves that key on the way in.
-func declareRetryTopology(ch transport.Channel, rs *retrySpec, delay time.Duration, deadLetterTo string) error {
-	if _, err := ch.QueueDeclare(rs.dlq, true, false, false, false, nil); err != nil {
+// and the retry exchange that preserves that key on the way in. Both queues
+// get the owner's queue type: a quorum main queue with a type-less .Retry
+// restarts into the same 406 WithQueueType prevents.
+func declareRetryTopology(ch transport.Channel, rs *retrySpec, delay time.Duration, deadLetterTo string, queueType QueueType) error {
+	if _, err := ch.QueueDeclare(rs.dlq, true, false, false, false, withQueueType(nil, queueType)); err != nil {
 		return fmt.Errorf("declaring %s: %w", rs.dlq, err)
 	}
-	_, err := ch.QueueDeclare(rs.queue, true, false, false, false, amqp.Table{
+	_, err := ch.QueueDeclare(rs.queue, true, false, false, false, withQueueType(amqp.Table{
 		"x-message-ttl":          intHeader(delay.Milliseconds()),
 		"x-dead-letter-exchange": deadLetterTo,
-	})
+	}, queueType))
 	if err != nil {
 		var ae *amqp.Error
 		if errors.As(err, &ae) && ae.Code == amqp.PreconditionFailed {
-			return fmt.Errorf("%w: %s already exists with other arguments (most likely a different retry delay, "+
-				"now %v). RabbitMQ cannot change a queue's x-message-ttl in place: drain and delete the queue, or "+
+			return fmt.Errorf("%w: %s already exists with other arguments (most likely a different retry delay or "+
+				"queue type, now %v). RabbitMQ cannot change a queue's x-message-ttl in place: drain and delete the queue, or "+
 				"keep the original delay: %v", ErrRetryQueueMismatch, rs.queue, delay, err)
 		}
 		return fmt.Errorf("declaring %s: %w", rs.queue, err)
@@ -389,7 +404,7 @@ func (s *Service) Events() *EventListener {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.events == nil {
-		s.events = s.bus.newEventListener(s.name+".Events", s.opts.eventConcurrency, s.opts.eventRetry)
+		s.events = s.bus.newEventListener(s.name+".Events", s.opts.eventConcurrency, s.opts.eventRetry, s.queueType)
 		if s.started {
 			// Subscriptions after Start start the listener on first use.
 			s.events.lazy = true

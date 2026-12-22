@@ -104,6 +104,12 @@ type Config struct {
 	// for in-flight work to finish. Zero does not wait. SHUTDOWN_DRAIN_TIMEOUT_MS
 	ShutdownDrainTimeout time.Duration
 
+	// QueueType is the default x-queue-type of every durable named queue a
+	// service or named event listener declares; WithQueueType overrides it.
+	// Empty sends none (the pre-2.1.0 declaration). PROTOBUS_QUEUE_TYPE:
+	// quorum or classic (any case); unset, empty or off leave it empty.
+	QueueType QueueType
+
 	Reconnect ReconnectPolicy
 }
 
@@ -161,6 +167,7 @@ func ConfigFromEnv() Config {
 	envInt64("STREAM_MAX_TOTAL_BUFFERED_BYTES", &c.StreamMaxTotalBufferedBytes)
 	envBool("PROTOBUS_EXPOSE_INTERNAL_ERRORS", &c.ExposeInternalErrors)
 	envDuration("SHUTDOWN_DRAIN_TIMEOUT_MS", time.Millisecond, &c.ShutdownDrainTimeout)
+	envQueueType(&c.QueueType)
 	return c
 }
 
@@ -244,6 +251,10 @@ func (c Config) Validate() error {
 		if d <= 0 {
 			bad("%s must be positive, got %v", field, d)
 		}
+	}
+	if c.QueueType != "" && !c.QueueType.valid() {
+		errs = append(errs, fmt.Errorf("protobus: invalid config: %w: QueueType (PROTOBUS_QUEUE_TYPE) must be %q, %q, or empty / off, got %q",
+			ErrInvalidQueueType, QueueTypeQuorum, QueueTypeClassic, string(c.QueueType)))
 	}
 	if c.Heartbeat < 0 {
 		bad("Heartbeat must not be negative, got %v", c.Heartbeat)

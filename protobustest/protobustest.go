@@ -91,3 +91,19 @@ func (b *Broker) QueueDepth(queue string) int { return b.b.QueueDepth(queue) }
 
 // HasQueue reports whether a queue exists.
 func (b *Broker) HasQueue(queue string) bool { return b.b.HasQueue(queue) }
+
+// SetDefaultQueueType sets the broker's default queue type, as a vhost's
+// default_queue_type does on RabbitMQ: the type a declare naming no
+// x-queue-type gets, and is compared with. QueueTypeClassic unless set.
+func (b *Broker) SetDefaultQueueType(t protobus.QueueType) { b.b.SetDefaultQueueType(string(t)) }
+
+// QueueType reports a queue's type, or "" when it does not exist. A redeclare
+// naming another type fails as on RabbitMQ, with 406 "inequivalent arg
+// 'x-queue-type'"; see protobus.WithQueueType.
+func (b *Broker) QueueType(queue string) protobus.QueueType {
+	info, ok := b.b.Queue(queue)
+	if !ok {
+		return ""
+	}
+	return protobus.QueueType(info.Type)
+}

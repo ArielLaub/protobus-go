@@ -301,6 +301,10 @@ without `protoc`.
   `protoload.WithCustomType`. See [Code generation](docs/codegen.md).
 - **Priority.** `WithMaxPriority` makes a service queue a priority queue, and
   `WithPriority` lets a control message overtake a bulk backlog.
+- **Queue type.** `WithQueueType(protobus.QueueTypeQuorum)` (or
+  `PROTOBUS_QUEUE_TYPE`) declares every durable service queue with that
+  `x-queue-type`, so a service restarts cleanly against quorum queues on a
+  classic-default vhost. See [Queue type](docs/queue-type.md).
 - **Early ack.** `WithEarlyAck` trades retries for at-most-once delivery.
 - **Processing timeout.** `Config.ProcessingTimeout` or
   `WithProcessingTimeout` caps one attempt at a unary request; the handler's

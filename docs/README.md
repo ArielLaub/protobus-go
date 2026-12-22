@@ -34,6 +34,7 @@ libraries, in both directions; see [Compatibility](compatibility.md).
 | [Clients](clients.md) | calling services; call options, timeouts, message ids, fire-and-forget, the dynamic client |
 | [Events](events.md) | publishing and subscribing; topics and wildcards, listeners, event retries and the event DLQ |
 | [Streaming](streaming.md) | `returns (stream T)` methods; `ServerStream`, ranging over `iter.Seq2`, cancellation, idle timeouts, backpressure |
+| [Queue type](queue-type.md) | `WithQueueType`: declaring every durable service queue classic or quorum |
 
 ## Reference
 

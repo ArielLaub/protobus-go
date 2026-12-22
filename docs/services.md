@@ -274,10 +274,13 @@ With retries on (and no early ack), `Start` declares:
 
 | Name | Kind | Arguments |
 |---|---|---|
-| `<service>` | durable queue, bound to `proto.bus` as `REQUEST.<service>.*` | `x-message-ttl` and `x-max-priority` only when configured |
+| `<service>` | durable queue, bound to `proto.bus` as `REQUEST.<service>.*` | `x-message-ttl`, `x-max-priority` and `x-queue-type` only when configured |
 | `<service>.Retry.Exchange` | durable topic exchange | |
 | `<service>.Retry` | durable queue, bound to the retry exchange with `#` | `x-message-ttl` = `Delay`, `x-dead-letter-exchange` = `proto.bus` |
 | `<service>.DLQ` | durable queue | |
+
+`WithQueueType` (or `Config.QueueType`) adds `x-queue-type` to every queue
+above and to the service's event queues; see [Queue type](queue-type.md).
 
 A failed request is published to the retry exchange under its original routing
 key and lands on `<service>.Retry`. When its TTL expires, RabbitMQ
@@ -383,6 +386,9 @@ keeps structures per level, so keep `n` small; a priority above it is clamped
 by the broker. Priority reorders only what is waiting in the queue, not what
 the service has already taken under its prefetch. Retry and DLQ copies keep
 their priority. A service's event queue never gets a priority argument.
+Quorum queues have no `x-max-priority`: `WithMaxPriority` with
+`WithQueueType(QueueTypeQuorum)` fails `Register` with `ErrInvalidQueueType`
+(see [Queue type](queue-type.md)).
 
 ## Request metadata
 
