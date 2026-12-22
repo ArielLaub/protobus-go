@@ -158,7 +158,8 @@ in a `*PublishError`.
 | `ErrInvalidResponse` | The reply could not be decoded, or answers a different method than the one called |
 | `ErrInvalidMessageID` | `WithMessageID` was given a blank id or one over 255 bytes. Nothing was sent |
 | `ErrInvalidPriority` | `WithMaxPriority(0)`, or `WithMaxPriority` with `WithEarlyAck` |
-| `ErrRetryQueueMismatch` | `Start` found `<Service>.Retry` declared with a different retry delay |
+| `ErrInvalidQueueType` | A queue type that is not `quorum` or `classic` (`WithQueueType`, `Config.QueueType`, `PROTOBUS_QUEUE_TYPE`), or quorum with `WithMaxPriority`. From `Dial`, `Register` or `NewEventListener`, before any broker I/O. See [Queue type](queue-type.md) |
+| `ErrRetryQueueMismatch` | `Start` found `<Service>.Retry` declared with a different retry delay (or queue type) |
 | `ErrUnimplemented` | Returned by generated `Unimplemented…Server` methods; the caller gets `PROTOCOL_ERROR` |
 | `ErrUnknownService` | `Register` was given a service that is not in the registry |
 | `ErrUnknownEventType` | `SubscribeAll` got an event whose type is not in the registry |

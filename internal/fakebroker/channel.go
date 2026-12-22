@@ -3,6 +3,7 @@ package fakebroker
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"sync"
@@ -302,10 +303,29 @@ func (ch *channel) QueueDeclare(name string, durable, autoDelete, exclusive, _ b
 		b.nameSeq++
 		name = fmt.Sprintf("amq.gen-%06d", b.nameSeq)
 	}
+	if _, seen := b.declares[name]; !seen {
+		b.declareOrder = append(b.declareOrder, name)
+	}
+	b.declares[name] = append(b.declares[name], maps.Clone(args))
+	// The type a declare asks for: its x-queue-type, else the vhost default.
+	// Exclusive queues are always classic (RabbitMQ 4.x does the same).
+	qtype := b.defaultQueueType
+	if exclusive {
+		qtype = "classic"
+	}
+	explicit, hasType := args["x-queue-type"].(string)
+	if hasType {
+		qtype = explicit
+	}
 	if q, ok := b.queues[name]; ok {
 		if q.exclusv && q.owner != ch.c {
 			return amqp.Queue{}, ch.fail(channelError(amqp.ResourceLocked,
 				"RESOURCE_LOCKED - cannot obtain exclusive access to locked queue '%s'", name), post)
+		}
+		if qtype != q.qtype {
+			return amqp.Queue{}, ch.fail(channelError(amqp.PreconditionFailed,
+				"PRECONDITION_FAILED - inequivalent arg 'x-queue-type' for queue '%s' in vhost '/': received '%s' but current is '%s'",
+				name, qtype, q.qtype), post)
 		}
 		if q.durable != durable || q.autoDelete != autoDelete || q.exclusv != exclusive || !argsEquivalent(q.args, args) {
 			return amqp.Queue{}, ch.fail(channelError(amqp.PreconditionFailed,
@@ -313,7 +333,22 @@ func (ch *channel) QueueDeclare(name string, durable, autoDelete, exclusive, _ b
 		}
 		return amqp.Queue{Name: name, Messages: len(q.msgs), Consumers: len(q.consumers)}, nil
 	}
-	q := &queue{name: name, durable: durable, autoDelete: autoDelete, exclusv: exclusive, args: args}
+	switch qtype {
+	case "classic":
+	case "quorum":
+		if exclusive || autoDelete || !durable {
+			return amqp.Queue{}, ch.fail(channelError(amqp.PreconditionFailed,
+				"PRECONDITION_FAILED - invalid property 'exclusive/auto-delete/non-durable' for queue '%s' of type quorum", name), post)
+		}
+		if _, ok := args["x-max-priority"]; ok {
+			return amqp.Queue{}, ch.fail(channelError(amqp.PreconditionFailed,
+				"PRECONDITION_FAILED - invalid arg 'x-max-priority' for queue '%s' in vhost '/' of queue type rabbit_quorum_queue", name), post)
+		}
+	default:
+		return amqp.Queue{}, ch.fail(channelError(amqp.PreconditionFailed,
+			"PRECONDITION_FAILED - invalid arg 'x-queue-type' for queue '%s': unknown type '%s'", name, qtype), post)
+	}
+	q := &queue{name: name, durable: durable, autoDelete: autoDelete, exclusv: exclusive, args: args, qtype: qtype}
 	if exclusive {
 		q.owner = ch.c
 	}

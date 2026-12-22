@@ -491,3 +491,86 @@ func TestCancelConsumerClosesItsDeliveries(t *testing.T) {
 		t.Fatal("a cancelled consumer receives nothing")
 	}
 }
+
+// RabbitMQ fixes a queue's type at creation. A declare naming no type is
+// compared with the vhost default (classic), so it is equivalent to an
+// existing classic queue and refused against a quorum one.
+func TestQueueTypeEquivalence(t *testing.T) {
+	b := New()
+	c := dial(t, b)
+	mustDeclareQueue(t, openCh(t, c), "Q", true, false, false, amqp.Table{"x-queue-type": "quorum"})
+	if info, _ := b.Queue("Q"); info.Type != "quorum" {
+		t.Fatalf("type %q", info.Type)
+	}
+	if _, err := openCh(t, c).QueueDeclare("Q", true, false, false, false, amqp.Table{"x-queue-type": "quorum"}); err != nil {
+		t.Fatalf("same type must be equivalent: %v", err)
+	}
+	_, err := openCh(t, c).QueueDeclare("Q", true, false, false, false, nil)
+	var ae *amqp.Error
+	if !errors.As(err, &ae) || ae.Code != amqp.PreconditionFailed ||
+		ae.Reason != "PRECONDITION_FAILED - inequivalent arg 'x-queue-type' for queue 'Q' in vhost '/': received 'classic' but current is 'quorum'" {
+		t.Fatalf("type-less redeclare of a quorum queue: %v", err)
+	}
+
+	mustDeclareQueue(t, openCh(t, c), "C", true, false, false, nil)
+	if info, _ := b.Queue("C"); info.Type != "classic" {
+		t.Fatalf("default type %q", info.Type)
+	}
+	if _, err := openCh(t, c).QueueDeclare("C", true, false, false, false, amqp.Table{"x-queue-type": "classic"}); err != nil {
+		t.Fatalf("explicit classic against a default-classic queue must be equivalent: %v", err)
+	}
+	if _, err := openCh(t, c).QueueDeclare("C", true, false, false, false, amqp.Table{"x-queue-type": "quorum"}); !isCode(err, amqp.PreconditionFailed) {
+		t.Fatalf("quorum against a classic queue: %v", err)
+	}
+}
+
+func TestQueueTypeVhostDefault(t *testing.T) {
+	b := New()
+	b.SetDefaultQueueType("quorum")
+	c := dial(t, b)
+	mustDeclareQueue(t, openCh(t, c), "Q", true, false, false, nil)
+	if info, _ := b.Queue("Q"); info.Type != "quorum" {
+		t.Fatalf("type %q", info.Type)
+	}
+	if _, err := openCh(t, c).QueueDeclare("Q", true, false, false, false, amqp.Table{"x-queue-type": "quorum"}); err != nil {
+		t.Fatal(err)
+	}
+	// Exclusive queues stay classic whatever the default.
+	q, err := openCh(t, c).QueueDeclare("", false, true, true, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info, _ := b.Queue(q.Name); info.Type != "classic" {
+		t.Fatalf("exclusive queue type %q", info.Type)
+	}
+}
+
+func TestQuorumQueueRefusals(t *testing.T) {
+	b := New()
+	c := dial(t, b)
+	for name, args := range map[string]amqp.Table{
+		"P": {"x-queue-type": "quorum", "x-max-priority": int32(2)},
+		"S": {"x-queue-type": "sideways"},
+	} {
+		if _, err := openCh(t, c).QueueDeclare(name, true, false, false, false, args); !isCode(err, amqp.PreconditionFailed) {
+			t.Errorf("%v: want PRECONDITION_FAILED, got %v", args, err)
+		}
+	}
+	if _, err := openCh(t, c).QueueDeclare("", false, true, true, false, amqp.Table{"x-queue-type": "quorum"}); !isCode(err, amqp.PreconditionFailed) {
+		t.Errorf("exclusive quorum: want PRECONDITION_FAILED, got %v", err)
+	}
+}
+
+func TestDeclaresRecordWhatWasSent(t *testing.T) {
+	b := New()
+	c := dial(t, b)
+	mustDeclareQueue(t, openCh(t, c), "Q", true, false, false, nil)
+	mustDeclareQueue(t, openCh(t, c), "Q", true, false, false, amqp.Table{"x-queue-type": "classic"})
+	d := b.Declares("Q")
+	if len(d) != 2 || len(d[0]) != 0 || d[1]["x-queue-type"] != "classic" {
+		t.Fatalf("declares %v", d)
+	}
+	if got := b.DeclaredQueues(); len(got) != 1 || got[0] != "Q" {
+		t.Fatalf("declared queues %v", got)
+	}
+}

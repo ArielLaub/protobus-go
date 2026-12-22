@@ -194,6 +194,7 @@ type Queue struct {
 	Durable    bool           `json:"durable"`
 	AutoDelete bool           `json:"auto_delete"`
 	Exclusive  bool           `json:"exclusive"`
+	Type       string         `json:"type"`
 	Arguments  map[string]any `json:"arguments"`
 	Messages   int            `json:"messages"`
 	Consumers  int            `json:"consumers"`

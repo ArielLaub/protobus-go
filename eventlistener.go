@@ -85,15 +85,24 @@ func (b *Bus) NewEventListener(queue string, opts ...ListenerOption) (*EventList
 	if queue == "" && o.retry.MaxRetries > 0 {
 		return nil, errors.New("protobus: event retries need a named queue: a private queue disappears with its connection")
 	}
-	l := b.newEventListener(queue, o.concurrency, o.retry)
+	queueType, err := resolveQueueType(o.queueType, b.cfg.QueueType)
+	if err != nil {
+		return nil, err
+	}
+	l := b.newEventListener(queue, o.concurrency, o.retry, queueType)
 	l.standalone = true
 	return l, nil
 }
 
-func (b *Bus) newEventListener(queue string, concurrency int, retry EventRetryPolicy) *EventListener {
+func (b *Bus) newEventListener(queue string, concurrency int, retry EventRetryPolicy, queueType QueueType) *EventListener {
 	l := &EventListener{bus: b, queue: queue, router: topic.New[*subscription]()}
+	if queue == "" {
+		// A private queue is exclusive, which a quorum queue cannot be.
+		queueType = ""
+	}
 	spec := consumerSpec{
 		queue:       queue,
+		queueArgs:   withQueueType(nil, queueType),
 		exchange:    b.cfg.EventsExchange,
 		bindings:    l.bindings,
 		lateAck:     true,
@@ -125,7 +134,7 @@ func (b *Bus) newEventListener(queue string, concurrency int, retry EventRetryPo
 			if err := ch.QueueBind(q, "#", redelivery, false, nil); err != nil {
 				return fmt.Errorf("binding %s: %w", redelivery, err)
 			}
-			return declareRetryTopology(ch, rs, retry.Delay, redelivery)
+			return declareRetryTopology(ch, rs, retry.Delay, redelivery, queueType)
 		}
 	}
 	l.consumer = newConsumer(b, spec)

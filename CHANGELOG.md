@@ -6,8 +6,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-22
+
 ### Security
 
+- **Dependency audit.** `govulncheck` (symbol and module scans) reports no
+  known vulnerabilities in the module's dependencies, and
+  `google.golang.org/protobuf` v1.36.12 is its latest release, so no
+  dependency changed. (The TypeScript port's 2.7.0 had to move protobufjs to
+  8.8.1 for GHSA-vr58-973w-rrxh, GHSA-85hq-9rm8-3w8q and GHSA-v773-3wx6-qc35;
+  none of them applies to the Go protobuf runtime.)
 - **Retries no longer follow publisher-supplied routing.** A retry or
   dead-letter copy was routed by the incoming `x-original-routing-key` header
   when present, so a publisher could make a failing handler republish its
@@ -16,6 +24,31 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   broker delivered; the header is still written for DLQ tooling and the other
   ports, but never read. The copies also drop `CC` and `BCC`, which RabbitMQ
   applies when the retry queue dead-letters a copy back.
+
+### Added
+
+- **`WithQueueType(QueueTypeQuorum | QueueTypeClassic)` for a service's
+  queues.** A service option (and an `EventOption`, so also on a named
+  `NewEventListener`), or process-wide through `Config.QueueType` /
+  `PROTOBUS_QUEUE_TYPE` (the option wins). Set, every durable named queue the
+  service declares (`<Service>`, `<Service>.Events`, and the `.Retry` / `.DLQ`
+  of each) is declared with that `x-queue-type`, including the redeclares
+  after a reconnection. Without it, a service could not restart against
+  quorum queues on a vhost whose default type is classic: RabbitMQ compares a
+  type-less declare with the vhost default and refuses it with 406
+  "inequivalent arg 'x-queue-type'". Private (exclusive) queues never carry
+  it. Unset, the declarations are byte-identical to 2.0.0. Quorum together
+  with `WithMaxPriority` fails `Register` with the new `ErrInvalidQueueType`
+  (quorum queues have no `x-max-priority`, and RabbitMQ 4.x rejects it on
+  them; their built-in high level is priority >= 5), as does an unknown value
+  in the option (`Register`, `NewEventListener`) or the configuration
+  (`Dial`, through `Config.Validate`). Mirrors `queueType` in TypeScript
+  protobus 2.7.0. See [Queue type](docs/queue-type.md).
+- **The in-memory broker models queue types.** A queue's type is fixed at
+  creation (its `x-queue-type`, else the vhost default), a redeclare naming
+  another type is RabbitMQ's 406, and a quorum queue refuses `x-max-priority`
+  and exclusive or auto-delete declares. `protobustest.Broker` gains
+  `SetDefaultQueueType` and `QueueType`.
 
 ### Fixed
 

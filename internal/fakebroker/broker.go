@@ -75,6 +75,11 @@ type Broker struct {
 	confirmDelay  func(Published) time.Duration
 	ops           []Op
 	nameSeq       int
+	// defaultQueueType is the vhost's default queue type: what a declare
+	// naming no x-queue-type gets, and is compared with. RabbitMQ's is classic.
+	defaultQueueType string
+	declares         map[string][]amqp.Table // queue -> arguments each declare SENT
+	declareOrder     []string
 }
 
 type exchange struct {
@@ -90,6 +95,7 @@ type queue struct {
 	durable, autoDelete, exclusv bool
 	owner                        *conn
 	args                         amqp.Table
+	qtype                        string // classic or quorum, fixed at creation
 	ttl                          time.Duration
 	dlx                          *string
 	dlxKey                       *string
@@ -115,7 +121,38 @@ func New() *Broker {
 		exchanges: map[string]*exchange{"": {name: "", kind: "direct", durable: true}},
 		queues:    map[string]*queue{},
 		conns:     map[*conn]struct{}{},
+		declares:  map[string][]amqp.Table{},
+
+		defaultQueueType: "classic",
 	}
+}
+
+// SetDefaultQueueType sets the vhost's default queue type (RabbitMQ's
+// default_queue_type), "classic" unless set.
+func (b *Broker) SetDefaultQueueType(t string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.defaultQueueType = t
+}
+
+// Declares returns the arguments of every declare of a queue, in order: what
+// the client sent, which the queue's own Args (from its first declare) are not.
+func (b *Broker) Declares(name string) []amqp.Table {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	out := make([]amqp.Table, 0, len(b.declares[name]))
+	for _, t := range b.declares[name] {
+		out = append(out, maps.Clone(t))
+	}
+	return out
+}
+
+// DeclaredQueues returns the name of every queue ever declared, in the order
+// first declared (broker-generated names included).
+func (b *Broker) DeclaredQueues() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Clone(b.declareOrder)
 }
 
 var _ transport.Dialer = New().Dial
@@ -248,6 +285,7 @@ type QueueInfo struct {
 	Name                           string
 	Durable, AutoDelete, Exclusive bool
 	Args                           amqp.Table
+	Type                           string // classic or quorum
 	Messages                       int
 	Consumers                      int
 }
@@ -262,7 +300,7 @@ func (b *Broker) Queue(name string) (QueueInfo, bool) {
 	}
 	return QueueInfo{
 		Name: q.name, Durable: q.durable, AutoDelete: q.autoDelete, Exclusive: q.exclusv,
-		Args: maps.Clone(q.args), Messages: len(q.msgs), Consumers: len(q.consumers),
+		Args: maps.Clone(q.args), Type: q.qtype, Messages: len(q.msgs), Consumers: len(q.consumers),
 	}, true
 }
 
@@ -586,10 +624,16 @@ func intArg(v any) (int64, bool) {
 }
 
 // argsEquivalent mirrors RabbitMQ's check: integer widths form one class.
+// argsEquivalent compares two declares' arguments as RabbitMQ does, but for
+// x-queue-type, which QueueDeclare compares separately (against the vhost
+// default when absent).
 func argsEquivalent(a, b amqp.Table) bool {
 	norm := func(t amqp.Table) map[string]string {
 		out := map[string]string{}
 		for k, v := range t {
+			if k == "x-queue-type" {
+				continue
+			}
 			if n, ok := intArg(v); ok {
 				out[k] = "int:" + strconv.FormatInt(n, 10)
 				continue

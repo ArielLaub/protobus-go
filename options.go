@@ -76,6 +76,7 @@ type clientOptions struct {
 type listenerOptions struct {
 	concurrency int
 	retry       EventRetryPolicy
+	queueType   *QueueType
 }
 
 type publishOptions struct {

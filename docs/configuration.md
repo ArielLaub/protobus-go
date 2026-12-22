@@ -64,6 +64,7 @@ and Python ports, and so are the variable names and units.
 | `StreamMaxTotalBufferedBytes` | `STREAM_MAX_TOTAL_BUFFERED_BYTES` | 256 MiB (`268435456`) | ≥ 1 |
 | `ExposeInternalErrors` | `PROTOBUS_EXPOSE_INTERNAL_ERRORS` | `true` | |
 | `ShutdownDrainTimeout` | `SHUTDOWN_DRAIN_TIMEOUT_MS` | 30 s | ≥ 0 |
+| `QueueType` | `PROTOBUS_QUEUE_TYPE` | empty (none sent) | `quorum` or `classic` (any case in the environment; unset, empty or `off` leave it empty). The `x-queue-type` of every durable service queue; `WithQueueType` wins. Anything else fails `Dial` with `ErrInvalidQueueType`. See [Queue type](queue-type.md) |
 | `Reconnect.MaxRetries` | none | `10` | ≥ 0; 0 retries forever |
 | `Reconnect.InitialDelay` | none | 1 s | > 0 |
 | `Reconnect.MaxDelay` | none | 30 s | ≥ `InitialDelay` |

@@ -62,3 +62,26 @@ func TestNewBusIsIsolated(t *testing.T) {
 		t.Fatalf("nothing serves on a fresh broker: %v", err)
 	}
 }
+
+func TestQueueTypeIsModelled(t *testing.T) {
+	broker := protobustest.NewBroker()
+	broker.SetDefaultQueueType(protobus.QueueTypeQuorum) // a quorum-default vhost
+	svc, err := gentest.RegisterCalcServer(broker.Dial(t), calc{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := broker.QueueType("GenTest.Calc"); got != protobus.QueueTypeQuorum {
+		t.Fatalf("queue type %q", got)
+	}
+	// Naming classic against the existing quorum queue is RabbitMQ's 406.
+	other, _ := gentest.RegisterCalcServer(broker.Dial(t), calc{}, protobus.WithQueueType(protobus.QueueTypeClassic))
+	if err := other.Start(context.Background()); err == nil {
+		t.Fatal("a classic declare against a quorum queue must fail")
+	}
+	if got := broker.QueueType("missing"); got != "" {
+		t.Fatalf("missing queue type %q", got)
+	}
+}
